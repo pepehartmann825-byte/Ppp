@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comic App</title>
+
+<style>
+body{
+margin:0;
+font-family:Arial;
+background:#0d0d0d;
+color:white;
+}
+
+.nav{
+display:flex;
+background:#111;
+}
+
+.nav button{
+flex:1;
+padding:14px;
+border:none;
+background:none;
+color:#aaa;
+}
+
+.nav button.active{
+color:#00ff99;
+}
+
+.screen{
+display:none;
+padding:15px;
+}
+
+.screen.active{
+display:block;
+}
+
+.card{
+background:#161616;
+margin:10px 0;
+padding:12px;
+border-radius:12px;
+}
+
+button{
+padding:8px;
+margin:5px;
+border:none;
+border-radius:8px;
+background:#222;
+color:white;
+cursor:pointer;
+}
+
+button:hover{
+background:#00ff99;
+color:black;
+}
+
+input{
+width:100%;
+padding:10px;
+margin:5px 0;
+border-radius:8px;
+border:none;
+background:#222;
+color:white;
+}
+</style>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+
+</head>
+
+<body>
+
+<!-- NAV -->
+<div class="nav">
+<button onclick="show('home',this)" class="active">🏠</button>
+<button onclick="show('collection',this)">📚</button>
+<button onclick="show('profile',this)">👤</button>
+</div>
+
+<!-- HOME -->
+<div id="home" class="screen active">
+<h2>Feed</h2>
+<input id="search" placeholder="Suche..." oninput="render()">
+<div id="feed">Loading...</div>
+</div>
+
+<!-- COLLECTION -->
+<div id="collection" class="screen">
+<h2>Sammlung</h2>
+<div id="collectionList"></div>
+</div>
+
+<!-- PROFILE -->
+<div id="profile" class="screen">
+<h2>Account</h2>
+
+<button id="loginBtn" onclick="login()">Google Login</button>
+<button id="logoutBtn" onclick="logout()" style="display:none;">Logout</button>
+
+<p id="status">Offline</p>
+
+<div id="admin" style="display:none">
+<h3>Comic erstellen</h3>
+
+<input id="title" placeholder="Titel">
+<input id="author" placeholder="Autor">
+<input id="publisher" placeholder="Publisher">
+<input id="pages" placeholder="Seiten">
+
+<button onclick="addComic()">Hinzufügen</button>
+</div>
+
+</div>
+
+<script>
+
+/* FIREBASE */
+const firebaseConfig = {
+  apiKey: "AIzaSyD7rATqBEgOi1BMK9kI0Qr5ro825vINx_A",
+  authDomain: "comic-tracker-11dce.firebaseapp.com",
+  projectId: "comic-tracker-11dce"
+};
+
+firebase.initializeApp(firebaseConfig);
+
+const db = firebase.firestore();
+const auth = firebase.auth();
+const provider = new firebase.auth.GoogleAuthProvider();
+
+let user=null;
+let comics=[];
+let collection=[];
+
+const ADMIN="pepehartmann825@gmail.com";
+
+/* NAV */
+function show(id,btn){
+document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
+document.getElementById(id).classList.add("active");
+
+document.querySelectorAll(".nav button").forEach(b=>b.classList.remove("active"));
+btn.classList.add("active");
+}
+
+/* UI */
+function updateUI(){
+document.getElementById("loginBtn").style.display = user ? "none":"block";
+document.getElementById("logoutBtn").style.display = user ? "block":"none";
+document.getElementById("status").innerText = user ? "👤 "+user : "Offline";
+
+document.getElementById("admin").style.display =
+(user && user===ADMIN) ? "block":"none";
+}
+
+/* LOGIN */
+function login(){
+auth.signInWithPopup(provider)
+.then(r=>{
+user=r.user.email;
+updateUI();
+load();
+loadCollection();
+});
+}
+
+/* LOGOUT */
+function logout(){
+auth.signOut().then(()=>{
+user=null;
+collection=[];
+updateUI();
+render();
+});
+}
+
+/* AUTH */
+auth.onAuthStateChanged(u=>{
+user=u?u.email:null;
+updateUI();
+load();
+loadCollection();
+});
+
+/* ADD COMIC */
+function addComic(){
+
+db.collection("comics").add({
+title:title.value,
+author:author.value,
+publisher:publisher.value,
+pages:pages.value,
+likes:0,
+likedBy:[]
+}).then(()=>{
+load();
+});
+
+}
+
+/* LOAD */
+function load(){
+db.collection("comics").get().then(s=>{
+comics=[];
+s.forEach(d=>comics.push({id:d.id,...d.data()}));
+render();
+});
+}
+
+/* COLLECTION */
+function loadCollection(){
+if(!user)return;
+
+db.collection("users").doc(user)
+.collection("collection").get()
+.then(s=>{
+collection=[];
+s.forEach(d=>collection.push({id:d.id,...d.data()}));
+render();
+});
+}
+
+/* COLLECTION */
+function addToCollection(i){
+const c=comics[i];
+
+db.collection("users").doc(user)
+.collection("collection")
+.doc(c.id)
+.set(c)
+.then(loadCollection);
+}
+
+function removeFromCollection(id){
+db.collection("users").doc(user)
+.collection("collection")
+.doc(id)
+.delete()
+.then(loadCollection);
+}
+
+/* SEARCH */
+function filter(){
+let q=document.getElementById("search").value.toLowerCase();
+
+return comics.filter(c=>
+(c.title||"").toLowerCase().includes(q) ||
+(c.author||"").toLowerCase().includes(q) ||
+(c.publisher||"").toLowerCase().includes(q)
+);
+}
+
+/* DELETE */
+function del(i){
+if(user!==ADMIN)return;
+
+db.collection("comics")
+.doc(comics[i].id)
+.delete()
+.then(load);
+}
+
+/* ❤️ LIKE SYSTEM (GLOBAL) */
+async function toggleLike(c){
+
+if(!user) return;
+
+const ref = db.collection("comics").doc(c.id);
+const doc = await ref.get();
+
+const data = doc.data() || {};
+
+let likes = data.likes || 0;
+let likedBy = data.likedBy || [];
+
+if(likedBy.includes(user)){
+likedBy = likedBy.filter(u=>u!==user);
+likes = Math.max(0,likes-1);
+}else{
+likedBy.push(user);
+likes++;
+}
+
+await ref.set({
+title:data.title,
+author:data.author,
+publisher:data.publisher,
+pages:data.pages,
+likes,
+likedBy
+},{merge:true});
+
+load();
+}
+
+/* CHECK LIKE */
+function isLiked(c){
+return user && c.likedBy && c.likedBy.includes(user);
+}
+
+/* RENDER */
+function render(){
+
+let list=filter();
+
+/* FEED */
+document.getElementById("feed").innerHTML=
+list.map((c,i)=>`
+<div class="card">
+
+<h3>${c.title}</h3>
+<p>${c.author||""}</p>
+<p>${c.publisher||""}</p>
+<p>${c.pages||""} Seiten</p>
+
+<p>❤️ ${c.likes||0}</p>
+
+<button onclick="addToCollection(${i})">➕ Sammlung</button>
+
+<button onclick="toggleLike(comics[${i}])">
+${isLiked(c) ? "💔 Unlike" : "❤️ Like"}
+</button>
+
+${user===ADMIN?`<button onclick="del(${i})">🗑</button>`:""}
+
+</div>
+`).join("");
+
+/* COLLECTION */
+let total=collection.reduce((s,c)=>s+Number(c.pages||0),0);
+
+document.getElementById("collectionList").innerHTML=`
+<h3>Total Seiten: ${total}</h3>
+
+${collection.map(c=>`
+<div class="card">
+<h3>${c.title}</h3>
+<p>${c.author||""}</p>
+<p>${c.publisher||""}</p>
+<p>${c.pages}</p>
+
+<button onclick="removeFromCollection('${c.id}')">Entfernen</button>
+</div>
+`).join("")}
+`;
+}
+
+load();
+
+</script>
+
+</body>
+</html>
